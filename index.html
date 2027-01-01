@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Cek Servis & Admin - Almeyda Computer</title>
   <script src="https://cdn.tailwindcss.com"></script>
+
   <script>
     // === GANTI DENGAN URL WEB APP GOOGLE APPS SCRIPT KAMU (/exec) ===
     const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbyWW7ZWqzXEz0RKitBIQCNTsJUjShVfDcWluDs8p3dR-7Ym3C68nG_-KiTtspPI1knT/exec';
@@ -38,10 +40,12 @@
       }
     };
   </script>
+
   <style>
     body { background: #f1f5f9; font-family: sans-serif; }
     .nav-active { color: #2563eb; font-weight: bold; }
     .receipt-box { font-family: 'Courier New', Courier, monospace; color: #000; background: #fff; }
+    .a6-box { font-family: Arial, Helvetica, sans-serif; color: #0f172a; background: #fff; }
     .dashed { border-top: 1px dashed #000; }
     .mic-active { background: #ef4444 !important; color: #fff !important; animation: pulseMic 1s infinite; }
     @keyframes pulseMic {
@@ -51,9 +55,14 @@
     @media print {
       .no-print { display: none !important; }
       body { background: #fff; margin: 0; padding: 0; }
-      #print-area { display: block !important; width: 100%; max-width: 78mm; margin: 0 auto; }
+      body.print-thermal #print-area { display: block !important; width: 100%; max-width: 78mm; margin: 0 auto; }
+      body.print-thermal #print-area-a6 { display: none !important; }
+      body.print-a6 #print-area { display: none !important; }
+      body.print-a6 #print-area-a6 { display: block !important; width: 148mm; min-height: 105mm; margin: 0 auto; padding: 5mm; box-sizing: border-box; }
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     }
   </style>
+  <style id="page-style"></style>
 </head>
 <body>
 
@@ -145,7 +154,6 @@
 
         <h2 class="font-bold text-gray-700 text-sm mb-2">Fitur Utama</h2>
         <div class="grid grid-cols-4 gap-2 mb-4" id="grid-fitur-utama">
-          <!-- KHUSUS ADMIN: LAPORAN / LABA -->
           <button onclick="nav('laporan')" class="admin-only bg-white p-2.5 rounded-xl shadow-sm flex flex-col items-center gap-1 active:scale-95 transition">
             <span class="text-xl">📊</span>
             <span class="text-[10px] font-bold text-gray-700 text-center">Laporan</span>
@@ -174,7 +182,6 @@
           <h2 class="font-bold text-lg">Daftar Servis</h2>
           <button onclick="openModalServis()" class="bg-orange-500 text-white text-xs px-3 py-2 rounded-lg font-bold">+ Servis Baru</button>
         </div>
-        <!-- KOTAK PENCARIAN SERVISAN LAMA -->
         <input id="search-servis" oninput="renderServisList()" type="text" placeholder="🔍 Cari nama pelanggan, kode unik, atau merk..." 
           class="w-full border bg-white p-2.5 rounded-xl text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
         <div class="flex gap-1.5 overflow-x-auto pb-2 mb-2 text-[11px]">
@@ -472,8 +479,32 @@
     </div>
   </div>
 
-  <!-- AREA CETAK NOTA & STRUK POS -->
+  <!-- MODAL PILIH CETAK STRUK POS (THERMAL / A6 LANDSCAPE) -->
+  <div id="modal-cetak-pos" class="fixed inset-0 bg-black/60 backdrop-blur-[1px] hidden items-center justify-center p-4 no-print z-50">
+    <div class="bg-white rounded-2xl w-full max-w-xs overflow-hidden shadow-2xl">
+      <div class="bg-blue-600 text-white p-4 text-center">
+        <p class="text-lg font-bold">Transaksi Berhasil!</p>
+        <p class="text-xs text-blue-100 mt-0.5" id="mcp-info">-</p>
+      </div>
+      <div class="p-4 space-y-2">
+        <button onclick="pilihCetakPos('thermal')" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl font-bold text-sm shadow">
+          🧾 Cetak Struk Thermal
+        </button>
+        <button onclick="pilihCetakPos('a6')" class="w-full bg-slate-800 hover:bg-slate-900 text-white py-2.5 rounded-xl font-bold text-sm shadow">
+          🖨️ Cetak Nota A6 (Stempel)
+        </button>
+        <button onclick="closeModals()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 py-2 rounded-xl font-bold text-xs mt-1">
+          Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AREA CETAK THERMAL -->
   <div id="print-area" class="hidden receipt-box p-3 mx-auto text-[11px] leading-snug"></div>
+
+  <!-- AREA CETAK NOTA A6 LANDSCAPE -->
+  <div id="print-area-a6" class="hidden a6-box mx-auto"></div>
 
   <script>
     let DB = { servis: [], stok: [], kasir: [] };
@@ -484,6 +515,7 @@
     let ACTIVE_ROW = null;
     let ACTIVE_SISA = 0;
     let ACTIVE_REC = null;
+    let LAST_TRX = null;
 
     // === INPUT SUARA (WEB SPEECH API - BAHASA INDONESIA) ===
     function mulaiBicara(targetId, btnEl, triggerAutocomplete = false, appendMode = false) {
@@ -493,7 +525,6 @@
         return;
       }
 
-      // Hentikan sesi sebelumnya jika masih aktif
       if (ACTIVE_REC) {
         try { ACTIVE_REC.stop(); } catch (e) {}
         ACTIVE_REC = null;
@@ -841,14 +872,17 @@
       document.getElementById('lap-omzet-kasir').innerText = rp(omzetKasir);
 
       document.getElementById('list-kasir-history').innerHTML = kasirFiltered.slice(0, 20).map(k => `
-        <div class="flex justify-between items-center border-b pb-1.5">
+        <div class="flex justify-between items-center border-b pb-1.5 gap-2">
           <div>
             <p class="font-bold text-gray-700">${k.Pelanggan || 'Umum'} — ${k.Items}</p>
             <p class="text-[10px] text-gray-400">${k.Tanggal}</p>
           </div>
-          <div class="text-right">
+          <div class="text-right whitespace-nowrap">
             <p class="font-bold text-green-600">${rp(k.Total)}</p>
-            <button onclick="cetakStrukPosById('${k.ID_Transaksi}')" class="text-[10px] text-blue-600 font-bold underline">Cetak</button>
+            <div class="flex gap-2 justify-end mt-0.5">
+              <button onclick="cetakStrukPosById('${k.ID_Transaksi}')" class="text-[10px] text-blue-600 font-bold underline">Thermal</button>
+              <button onclick="cetakNotaA6PosById('${k.ID_Transaksi}')" class="text-[10px] text-slate-800 font-bold underline">A6</button>
+            </div>
           </div>
         </div>`).join('') || '<p class="text-gray-400">Tidak ada transaksi kasir pada tanggal ini.</p>';
     }
@@ -928,15 +962,16 @@
           <p class="text-[11px] text-gray-500">Alamat: ${s.alamat || '-'} | Kelengkapan: ${s.kelengkapan || '-'}</p>
           <p class="text-xs text-gray-600 mb-1">Kerusakan: ${s.kerusakan}</p>
           <p class="text-xs">Biaya: <b>${rp(biaya)}</b> | Sisa: <b class="text-red-500">${rp(sisa)}</b>${isAdmin ? ' | Laba: <b class="text-green-600">' + rp(laba) + '</b>' : ''}</p>
-          <div class="flex gap-1 mt-2">
-            <select onchange="ubahStatus(${s._row}, this.value)" class="text-xs border rounded p-1 flex-1">
+          <div class="flex flex-wrap gap-1 mt-2">
+            <select onchange="ubahStatus(${s._row}, this.value)" class="text-xs border rounded p-1 flex-1 min-w-[100px]">
               ${['Diterima','Proses','Menunggu Sparepart','Selesai','Diambil','Dibatalkan']
                 .map(st => `<option ${st===s.status_servis?'selected':''}>${st}</option>`).join('')}
             </select>
             <button onclick="openModalBayar(${s._row})" class="bg-green-100 text-green-700 text-xs px-2 py-1 rounded font-bold">Bayar</button>
             ${isAdmin ? `<button onclick="openModalPart(${s._row})" class="bg-yellow-100 text-yellow-700 text-xs px-2 py-1 rounded font-bold">Modal</button>` : ''}
             <a href="https://wa.me/${formatWA(s.nomor_hp)}?text=${waMsg}" target="_blank" class="bg-green-500 text-white text-xs px-2 py-1 rounded font-bold">WA</a>
-            <button onclick="cetakNotaByKode('${s.kode_unik}')" class="bg-blue-600 text-white text-xs px-2 py-1 rounded font-bold">Cetak</button>
+            <button onclick="cetakNotaByKode('${s.kode_unik}')" class="bg-blue-600 text-white text-xs px-2 py-1 rounded font-bold">Thermal</button>
+            <button onclick="cetakNotaA6ByKode('${s.kode_unik}')" class="bg-slate-800 text-white text-xs px-2 py-1 rounded font-bold">A6</button>
           </div>
         </div>`;
       }).join('') || '<p class="text-xs text-gray-400 text-center py-6">Tidak ada data servis yang cocok.</p>';
@@ -1011,7 +1046,10 @@
           <p class="text-xs text-gray-500">Diambil: ${fmtTgl(s.tanggal_diambil)} | Perbaikan: ${s.kerusakan}</p>
           <div class="mt-2 flex justify-between items-center">
             <span class="text-xs font-bold text-gray-700">Biaya: ${rp(s.biaya)} (${s.status_bayar})</span>
-            <button onclick="cetakNotaByKode('${s.kode_unik}')" class="text-xs bg-blue-600 text-white px-2.5 py-1 rounded font-bold">Cetak Nota</button>
+            <div class="flex gap-1">
+              <button onclick="cetakNotaByKode('${s.kode_unik}')" class="text-xs bg-blue-600 text-white px-2 py-1 rounded font-bold">Thermal</button>
+              <button onclick="cetakNotaA6ByKode('${s.kode_unik}')" class="text-xs bg-slate-800 text-white px-2 py-1 rounded font-bold">A6</button>
+            </div>
           </div>
         </div>`).join('') || '<p class="text-xs text-gray-400 text-center py-6">Belum ada unit yang diambil.</p>';
     }
@@ -1022,13 +1060,16 @@
         String(s.kode_unik).toLowerCase().includes(q) || String(s.nama).toLowerCase().includes(q) || String(s.merk).toLowerCase().includes(q)
       );
       document.getElementById('list-nota').innerHTML = list.map(s => `
-        <div class="bg-white p-3 rounded-xl shadow-sm flex justify-between items-center">
+        <div class="bg-white p-3 rounded-xl shadow-sm flex justify-between items-center gap-2">
           <div>
             <p class="font-mono font-bold text-xs text-blue-700">${s.kode_unik} • ${s.status_servis}</p>
             <p class="font-bold text-sm">${s.nama} — ${s.merk}</p>
             <p class="text-[11px] text-gray-500">${rp(s.biaya)} (${s.status_bayar})</p>
           </div>
-          <button onclick="cetakNotaByKode('${s.kode_unik}')" class="bg-blue-600 text-white text-xs px-3 py-2 rounded-lg font-bold shadow">🖨️ Cetak</button>
+          <div class="flex flex-col gap-1">
+            <button onclick="cetakNotaByKode('${s.kode_unik}')" class="bg-blue-600 text-white text-[11px] px-2.5 py-1.5 rounded-lg font-bold shadow">🧾 Thermal</button>
+            <button onclick="cetakNotaA6ByKode('${s.kode_unik}')" class="bg-slate-800 text-white text-[11px] px-2.5 py-1.5 rounded-lg font-bold shadow">🖨️ A6</button>
+          </div>
         </div>`).join('') || '<p class="text-xs text-gray-400 text-center py-6">Data tidak ditemukan.</p>';
     }
 
@@ -1038,7 +1079,7 @@
     function closeModals() {
       if (ACTIVE_REC) { try { ACTIVE_REC.stop(); } catch (e) {} ACTIVE_REC = null; }
       document.getElementById('saran-pelanggan').classList.add('hidden');
-      ['modal-servis','modal-stok','modal-bayar','modal-part','modal-log'].forEach(id => {
+      ['modal-servis','modal-stok','modal-bayar','modal-part','modal-log','modal-cetak-pos'].forEach(id => {
         const el = document.getElementById(id);
         if (el) { el.classList.remove('flex'); el.classList.add('hidden'); }
       });
@@ -1202,19 +1243,239 @@
         .withSuccessHandler(res => {
           btn.disabled = false; btn.innerText = 'Bayar';
           const trx = res.trx;
+          LAST_TRX = Object.assign({}, trx, { _cartSnapshot: CART.slice() });
           DB = res.db;
           CART = [];
           document.getElementById('kasir-pelanggan').value = '';
           updateCartUI();
           render();
           showToast('Transaksi kasir berhasil disimpan!', 'success');
-          if (confirm('Transaksi berhasil!\nPelanggan: ' + trx.Pelanggan + '\nTotal: ' + rp(total) + '\n\nCetak struk POS sekarang?')) {
-            cetakStrukPos(trx);
-          }
+          document.getElementById('mcp-info').innerText = 'Pelanggan: ' + trx.Pelanggan + ' • Total: ' + rp(total);
+          document.getElementById('modal-cetak-pos').classList.replace('hidden','flex');
         }).prosesKasir(CART, total, pelanggan);
     }
 
-    // === CETAK STRUK POS KASIR ===
+    function pilihCetakPos(mode) {
+      closeModals();
+      if (!LAST_TRX) return;
+      if (mode === 'thermal') cetakStrukPos(LAST_TRX);
+      else cetakNotaA6Pos(LAST_TRX);
+    }
+
+    // === HELPER PRINT MODE ===
+    function jalankanPrint(mode) {
+      const pageStyle = document.getElementById('page-style');
+      if (mode === 'a6') {
+        pageStyle.innerHTML = '@page { size: 148mm 105mm landscape; margin: 0mm; }';
+        document.body.classList.remove('print-thermal');
+        document.body.classList.add('print-a6');
+      } else {
+        pageStyle.innerHTML = '@page { size: auto; margin: 2mm; }';
+        document.body.classList.remove('print-a6');
+        document.body.classList.add('print-thermal');
+      }
+      setTimeout(function() {
+        window.print();
+        document.getElementById('print-area').classList.add('hidden');
+        document.getElementById('print-area-a6').classList.add('hidden');
+        document.body.classList.remove('print-thermal', 'print-a6');
+      }, 150);
+    }
+
+    // === TEMPLATE HEADER & FOOTER A6 LANDSCAPE ===
+    function buildA6Html(opts) {
+      const rowsHtml = opts.rows.map((r, i) => `
+        <tr class="border-b border-slate-300">
+          <td class="border-r border-slate-300 py-1 px-2 text-center text-[10px]">${i + 1}</td>
+          <td class="border-r border-slate-300 py-1 px-2 text-[10px]">${r.nama}</td>
+          <td class="border-r border-slate-300 py-1 px-2 text-center text-[10px]">${r.qty}</td>
+          <td class="py-1 px-2 text-right text-[10px] font-medium">${r.total}</td>
+        </tr>`).join('');
+
+      const emptyRows = Math.max(0, 3 - opts.rows.length);
+      const emptyHtml = Array.from({ length: emptyRows }).map((_, idx) => `
+        <tr class="border-b border-slate-300">
+          <td class="border-r border-slate-300 py-1 px-2 text-center text-[10px] text-slate-400">${opts.rows.length + idx + 1}</td>
+          <td class="border-r border-slate-300 py-1 px-2 text-[10px]">&nbsp;</td>
+          <td class="border-r border-slate-300 py-1 px-2 text-center text-[10px]">&nbsp;</td>
+          <td class="py-1 px-2 text-right text-[10px]">&nbsp;</td>
+        </tr>`).join('');
+
+      return `
+        <div class="w-full h-full bg-white text-slate-900">
+          <!-- Header -->
+          <div class="flex items-center gap-3 pb-1.5">
+            <svg width="46" height="38" viewBox="0 0 64 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="8" y="6" width="44" height="30" rx="2" stroke="#1e3a5f" stroke-width="3.5" fill="none"/>
+              <path d="M2 41H58L55 46H5L2 41Z" fill="#1e3a5f"/>
+              <rect x="25" y="42" width="10" height="2" rx="1" fill="#ffffff"/>
+              <path d="M27 29L43 13C44.5 11.5 47 11.5 48.5 13C50 14.5 50 17 48.5 18.5L32.5 34.5L26 36L27 29Z" fill="#ffffff" stroke="#1e3a5f" stroke-width="2.5"/>
+              <path d="M35 21L41 27" stroke="#1e3a5f" stroke-width="2"/>
+            </svg>
+            <div class="leading-tight">
+              <div class="text-[19px] font-black tracking-wide text-[#1e3a5f]">ALMEYDA COMPUTER</div>
+              <div class="text-[10.5px] font-bold text-[#1e3a5f]">SERVICE LAPTOP, HP DAN PRINTER</div>
+              <div class="text-[9px] text-slate-700 mt-0.5">Alamat: Utara Balai Desa Ngambon, Kec. Ngambon - Bojonegoro | HP/WA: 082332622301</div>
+            </div>
+          </div>
+
+          <div class="border-t-[3px] border-[#1e3a5f]"></div>
+          <div class="border-t border-[#1e3a5f] mt-[2px]"></div>
+
+          <!-- Title Bar -->
+          <div class="bg-[#e8edf3] text-center py-1 my-1.5">
+            <div class="text-[12px] font-black tracking-wide text-slate-900">NOTA SERVIS / PENJUALAN</div>
+            <div class="text-[9.5px] text-slate-700">No. Nota: ${opts.noNota}</div>
+          </div>
+
+          <!-- Info 2 Kolom -->
+          <div class="flex justify-between text-[9.5px] mb-1.5 leading-snug">
+            <div>
+              <div>Kepada Yth: <b>${opts.pelanggan}</b></div>
+              <div>Alamat: ${opts.alamat}</div>
+              <div>No. HP/WA: ${opts.hp}</div>
+            </div>
+            <div class="text-left min-w-[135px]">
+              <div>No. Nota: <b>${opts.noNota}</b></div>
+              <div>Tanggal: ${opts.tanggal}</div>
+              <div>Status: <b>${opts.status}</b></div>
+            </div>
+          </div>
+
+          <!-- Tabel -->
+          <table class="w-full border border-slate-400 border-collapse mb-2">
+            <thead>
+              <tr class="bg-[#e8edf3] border-b border-slate-400 text-[9.5px] font-bold">
+                <th class="border-r border-slate-400 py-1 px-2 w-[30px]">NO</th>
+                <th class="border-r border-slate-400 py-1 px-2 text-left">NAMA BARANG / JASA PERBAIKAN</th>
+                <th class="border-r border-slate-400 py-1 px-2 w-[55px]">QTY</th>
+                <th class="py-1 px-2 text-right w-[90px]">TOTAL (Rp)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+              ${emptyHtml}
+            </tbody>
+          </table>
+
+          <!-- Keterangan & Total Box -->
+          <div class="flex justify-between items-start gap-3 mb-2">
+            <div class="border border-slate-400 p-1.5 text-[8.5px] leading-snug w-[52%]">
+              <div class="font-bold mb-0.5">Keterangan:</div>
+              <div>• ${opts.ket1}</div>
+              <div>• ${opts.ket2}</div>
+              <div>• Terima kasih atas kepercayaan Anda.</div>
+            </div>
+            <table class="w-[44%] border border-slate-400 border-collapse text-[9.5px]">
+              <tr class="border-b border-slate-300">
+                <td class="bg-[#e8edf3] font-bold py-0.5 px-2 text-right w-[75px]">Total Biaya:</td>
+                <td class="py-0.5 px-2 text-right font-bold">${opts.totalBiaya}</td>
+              </tr>
+              <tr class="border-b border-slate-300">
+                <td class="bg-[#e8edf3] font-bold py-0.5 px-2 text-right">DP / Bayar:</td>
+                <td class="py-0.5 px-2 text-right">${opts.dpBayar}</td>
+              </tr>
+              <tr>
+                <td class="bg-[#e8edf3] font-bold py-0.5 px-2 text-right">Sisa:</td>
+                <td class="py-0.5 px-2 text-right font-bold">${opts.sisaText}</td>
+              </tr>
+            </table>
+          </div>
+
+          <!-- Area Tanda Tangan & Stempel -->
+          <div class="flex justify-between items-end text-[9.5px] px-4 pt-1">
+            <div class="text-center w-[150px]">
+              <div class="mb-9">Tanda Terima / Pelanggan,</div>
+              <div>( ................................. )</div>
+            </div>
+            <div class="text-center w-[160px] relative">
+              <div>Hormat Kami,</div>
+              <div class="font-bold mb-9">ALMEYDA COMPUTER</div>
+              <div class="absolute right-0 bottom-2 w-[48px] h-[48px] rounded-full border border-dashed border-slate-400 flex items-center justify-center text-[7px] text-slate-400 leading-tight font-bold text-center">
+                STEMPEL<br>TOKO
+              </div>
+              <div>( ................................. )</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // === CETAK NOTA A6 LANDSCAPE (SERVIS) ===
+    function cetakNotaA6ByKode(kode) {
+      const s = DB.servis.find(item => item.kode_unik === kode);
+      if (!s) return showToast('Data nota tidak ditemukan.', 'error');
+      const biaya = Number(s.biaya) || 0;
+      const dp = Number(s.dp_amount) || 0;
+      const sisa = s.status_bayar === 'Lunas' ? 0 : Math.max(0, biaya - dp);
+      const isAmbil = s.status_servis === 'Diambil';
+      const tglDisplay = isAmbil ? fmtTgl(s.tanggal_diambil || new Date().toISOString()) : fmtTgl(s.tanggal_masuk);
+      const namaItem = `Servis ${s.barang_servis || ''} ${s.merk || ''} (${s.kerusakan || '-'})`.trim();
+
+      const area = document.getElementById('print-area-a6');
+      area.innerHTML = buildA6Html({
+        noNota: s.kode_unik,
+        pelanggan: s.nama || '-',
+        alamat: s.alamat || '-',
+        hp: s.nomor_hp || '-',
+        tanggal: tglDisplay,
+        status: s.status_bayar || s.status_servis,
+        rows: [{ nama: namaItem, qty: '1 unit', total: rp(biaya) }],
+        ket1: isAmbil
+          ? `Garansi servis 1 bulan s/d ${hitungGaransiSatuBulan(s.tanggal_diambil || new Date().toISOString())}.`
+          : 'Garansi servis 1 bulan sejak tgl ambil.',
+        ket2: 'Simpan nota untuk klaim garansi.',
+        totalBiaya: rp(biaya),
+        dpBayar: rp(dp),
+        sisaText: rp(sisa) + ' (' + (s.status_bayar || 'Belum Bayar').toUpperCase() + ')'
+      });
+      area.classList.remove('hidden');
+      jalankanPrint('a6');
+    }
+
+    // === CETAK NOTA A6 LANDSCAPE (KASIR POS) ===
+    function cetakNotaA6PosById(id) {
+      const trx = DB.kasir.find(k => k.ID_Transaksi === id);
+      if (trx) cetakNotaA6Pos(trx);
+    }
+    function cetakNotaA6Pos(trx) {
+      let rows = [];
+      if (trx._cartSnapshot && trx._cartSnapshot.length) {
+        rows = trx._cartSnapshot.map(c => ({
+          nama: c.Nama_Barang,
+          qty: c.qty + ' pcs',
+          total: rp(c.qty * c.Harga_Jual)
+        }));
+      } else {
+        rows = String(trx.Items || '').split(',').map(part => {
+          const t = part.trim();
+          const m = t.match(/^(.*?)\s*\((\d+)x\)$/);
+          if (m) return { nama: m[1].trim(), qty: m[2] + ' pcs', total: '-' };
+          return { nama: t, qty: '1 pcs', total: '-' };
+        }).filter(r => r.nama);
+        if (rows.length === 1) rows[0].total = rp(trx.Total);
+      }
+
+      const area = document.getElementById('print-area-a6');
+      area.innerHTML = buildA6Html({
+        noNota: trx.ID_Transaksi,
+        pelanggan: trx.Pelanggan || 'Umum',
+        alamat: '-',
+        hp: '-',
+        tanggal: trx.Tanggal,
+        status: 'LUNAS',
+        rows: rows,
+        ket1: 'Barang yang sudah dibeli tidak dapat ditukar/dikembalikan.',
+        ket2: 'Simpan nota ini sebagai bukti pembayaran resmi.',
+        totalBiaya: rp(trx.Total),
+        dpBayar: rp(trx.Total),
+        sisaText: 'Rp 0 (LUNAS)'
+      });
+      area.classList.remove('hidden');
+      jalankanPrint('a6');
+    }
+
+    // === CETAK STRUK POS KASIR (THERMAL) ===
     function cetakStrukPosById(id) {
       const trx = DB.kasir.find(k => k.ID_Transaksi === id);
       if (trx) cetakStrukPos(trx);
@@ -1253,10 +1514,10 @@
         </div>
       `;
       area.classList.remove('hidden');
-      setTimeout(function() { window.print(); area.classList.add('hidden'); }, 150);
+      jalankanPrint('thermal');
     }
 
-    // === CETAK NOTA SERVIS ===
+    // === CETAK NOTA SERVIS (THERMAL) ===
     function cetakNotaByKode(kode) {
       const s = DB.servis.find(item => item.kode_unik === kode);
       if (!s) return showToast('Data nota tidak ditemukan.', 'error');
@@ -1319,7 +1580,7 @@
         </div>
       `;
       area.classList.remove('hidden');
-      setTimeout(function() { window.print(); area.classList.add('hidden'); }, 150);
+      jalankanPrint('thermal');
     }
   </script>
 </body>
